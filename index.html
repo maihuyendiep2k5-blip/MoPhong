@@ -1,0 +1,2184 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mô Phỏng 3D Robot K230 + ESP32 | Sa Bàn 1300×1100 mm</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+    }
+    #app {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      width: 100vw; height: 100vh;
+    }
+    #viewport-wrap {
+      position: relative; width: 100%; height: 100%; overflow: hidden;
+      background: radial-gradient(circle at center, #162033 0%, #090e1a 100%);
+    }
+    #three-canvas {
+      display: block; width: 100%; height: 100%;
+    }
+
+    /* Top floating bar */
+    .topbar {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      pointer-events: none; z-index: 10;
+    }
+    .bar-group {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 5px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      backdrop-filter: blur(8px);
+      padding: 5px 8px; border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    }
+    .btn {
+      background: #1e293b; color: #e2e8f0;
+      border: 1px solid #334155; border-radius: 6px;
+      padding: 5px 9px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s ease;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .btn:hover { background: #334155; border-color: #64748b; }
+    .btn.active, .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn.success { background: #15803d; border-color: #22c55e; color: #fff; }
+    .btn.danger { background: #b91c1c; border-color: #ef4444; color: #fff; }
+    .btn.warn { background: #b45309; border-color: #f59e0b; color: #fff; }
+    .btn.sm { padding: 3px 7px; font-size: 11px; }
+
+    /* Loading Toast */
+    #load-banner {
+      position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.94); border: 1px solid #38bdf8;
+      padding: 8px 16px; border-radius: 999px; z-index: 25;
+      display: none; align-items: center; gap: 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+      font-weight: 600; font-size: 12px;
+    }
+    .spinner {
+      width: 14px; height: 14px; border: 2px solid #334155;
+      border-top-color: #38bdf8; border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* K230 PiP Camera Overlay */
+    #k230-pip {
+      position: absolute; left: 12px; bottom: 12px;
+      width: 264px; background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155; border-radius: 10px;
+      overflow: hidden; z-index: 12;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .pip-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 5px 9px; background: #0f172a; border-bottom: 1px solid #1e293b;
+      font-size: 11px; font-weight: 700;
+    }
+    .badge {
+      padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;
+      background: #334155; color: #e2e8f0;
+    }
+    .badge.tag { background: #166534; color: #86efac; }
+    .badge.col { background: #854d0e; color: #fde047; }
+    .badge.idle { background: #334155; color: #cbd5e1; }
+    #k230-view-wrap {
+      position: relative; width: 264px; height: 198px; background: #000;
+    }
+    #k230-canvas, #k230-hud {
+      position: absolute; top: 0; left: 0; width: 264px; height: 198px;
+    }
+    #k230-hud { pointer-events: none; }
+
+    /* UART & IR Sensor Console */
+    #uart-box {
+      position: absolute; right: 12px; bottom: 12px;
+      width: 310px; max-height: 180px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155; border-radius: 10px;
+      display: flex; flex-direction: column; z-index: 12;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .uart-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 5px 9px; background: #0f172a; border-bottom: 1px solid #1e293b;
+      font-size: 11px; font-weight: 700;
+    }
+    .ir-dots { display: inline-flex; gap: 4px; align-items: center; }
+    .ir-dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: #334155; border: 1px solid #64748b;
+    }
+    .ir-dot.on { background: #ef4444; box-shadow: 0 0 6px #ef4444; border-color: #fca5a5; }
+    #uart-log {
+      padding: 6px 8px; overflow-y: auto; font-family: 'Consolas', monospace;
+      font-size: 11px; line-height: 1.45; max-height: 142px; color: #cbd5e1;
+    }
+    .log-tx { color: #38bdf8; }
+    .log-rx { color: #4ade80; }
+    .log-warn { color: #fbbf24; }
+    .log-err { color: #f87171; }
+
+    /* Sidebar */
+    #sidebar {
+      background: var(--panel); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    }
+    .side-header {
+      padding: 10px 12px; border-bottom: 1px solid var(--border);
+      background: #0f172a;
+    }
+    .side-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
+    .side-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    /* Engineering metrics card */
+    .metrics-box {
+      padding: 8px 12px; border-bottom: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.55);
+    }
+    .metrics-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;
+    }
+    .metric {
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 6px;
+      padding: 5px 7px;
+    }
+    .metric-label { font-size: 10px; color: var(--muted); }
+    .metric-val { font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
+    .alert-strip {
+      font-size: 11px; padding: 5px 7px; border-radius: 6px;
+      margin-top: 4px; font-weight: 600; line-height: 1.35;
+    }
+    .alert-ok { background: rgba(22, 101, 52, 0.35); border: 1px solid #22c55e; color: #86efac; }
+    .alert-warn { background: rgba(146, 64, 14, 0.35); border: 1px solid #f59e0b; color: #fde68a; }
+    .alert-err { background: rgba(153, 27, 27, 0.35); border: 1px solid #ef4444; color: #fca5a5; }
+
+    /* Tabs */
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border); background: #0f172a;
+    }
+    .tab-btn {
+      padding: 8px 4px; border: none; background: transparent;
+      color: var(--muted); font-size: 11.5px; font-weight: 700;
+      cursor: pointer; border-bottom: 2px solid transparent;
+    }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); background: #111827; }
+
+    .tab-content {
+      flex: 1; overflow-y: auto; padding: 10px 12px; display: none;
+    }
+    .tab-content.active { display: block; }
+
+    .section {
+      margin-bottom: 12px; padding-bottom: 10px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+    }
+    .section:last-child { border-bottom: none; }
+    .sec-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.04em; color: var(--accent); margin-bottom: 7px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .control-row {
+      margin-bottom: 7px;
+    }
+    .control-head {
+      display: flex; justify-content: space-between; font-size: 11.5px;
+      margin-bottom: 2px; color: #cbd5e1;
+    }
+    .control-val { font-family: 'Consolas', monospace; color: #38bdf8; font-weight: 700; }
+    input[type="range"] {
+      width: 100%; accent-color: #38bdf8; cursor: pointer;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 5px; }
+    .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 5px; }
+
+    /* Dropzone */
+    .dropzone {
+      border: 2px dashed #475569; border-radius: 8px;
+      padding: 12px 10px; text-align: center; cursor: pointer;
+      background: rgba(15, 23, 42, 0.55); transition: all 0.15s;
+    }
+    .dropzone:hover, .dropzone.drag { border-color: #38bdf8; background: rgba(56, 189, 248, 0.08); }
+    .model-info {
+      margin-top: 7px; padding: 7px 8px; border-radius: 6px;
+      background: #0f172a; border: 1px solid #1e293b;
+      font-size: 11px; line-height: 1.45;
+    }
+
+    /* Manual D-pad */
+    .dpad {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+      max-width: 190px; margin: 8px auto;
+    }
+    .dpad .btn { justify-content: center; padding: 10px 0; font-size: 14px; }
+
+    /* Status pill */
+    .fsm-pill {
+      display: inline-block; padding: 2px 7px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #7dd3fc; font-size: 11px; font-weight: 700;
+    }
+
+    @media (max-width: 960px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: 58vh 42vh; }
+      #k230-pip { width: 176px; }
+      #k230-view-wrap, #k230-canvas, #k230-hud { width: 176px; height: 132px; }
+      #uart-box { display: none; }
+    }
+  </style>
+
+  <!-- Import Map cho Three.js ES Modules (chạy trực tiếp trên GitHub Pages, không cần build) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+<div id="app">
+  <!-- 3D VIEWPORT -->
+  <div id="viewport-wrap">
+    <canvas id="three-canvas"></canvas>
+
+    <!-- Top Floating Controls -->
+    <div class="topbar">
+      <div class="bar-group">
+        <button id="btn-run" class="btn success">▶ Chạy Tự Động</button>
+        <button id="btn-reset" class="btn">↺ Reset</button>
+        <span id="fsm-status" class="fsm-pill">IDLE</span>
+      </div>
+
+      <div class="bar-group">
+        <span style="font-size:11px;color:#94a3b8;font-weight:700;">Đặt nhanh:</span>
+        <button class="btn sm" data-tp="HOME">HOME</button>
+        <button class="btn sm" data-tp="ST1">ST1</button>
+        <button class="btn sm" data-tp="ST2">ST2</button>
+        <button class="btn sm" data-tp="ST3">ST3</button>
+      </div>
+
+      <div class="bar-group">
+        <span style="font-size:11px;color:#94a3b8;font-weight:700;">Góc nhìn:</span>
+        <button class="btn sm active" data-cam="iso">3D</button>
+        <button class="btn sm" data-cam="top">2D Trên</button>
+        <button class="btn sm" data-cam="follow">Theo xe</button>
+      </div>
+
+      <div class="bar-group">
+        <span style="font-size:11px;color:#94a3b8;">Tốc độ:</span>
+        <input id="sim-speed" type="range" min="0.3" max="2.5" step="0.1" value="1.0" style="width:72px;" />
+        <span id="sim-speed-val" class="control-val" style="font-size:11px;">1.0x</span>
+      </div>
+    </div>
+
+    <!-- Loading Toast -->
+    <div id="load-banner">
+      <div class="spinner"></div>
+      <span id="load-text">Đang tải ./Robot.stl ...</span>
+    </div>
+
+    <!-- K230 Camera PiP -->
+    <div id="k230-pip">
+      <div class="pip-header">
+        <span>📷 CanMV K230 (320×240)</span>
+        <span id="k230-mode-badge" class="badge tag">TAG</span>
+      </div>
+      <div id="k230-view-wrap">
+        <canvas id="k230-canvas" width="320" height="240"></canvas>
+        <canvas id="k230-hud" width="320" height="240"></canvas>
+      </div>
+    </div>
+
+    <!-- UART & 5-IR Console -->
+    <div id="uart-box">
+      <div class="uart-header">
+        <span>⚡ UART (K230↔ESP32) & 5 Mắt IR</span>
+        <div class="ir-dots" id="ir-dots">
+          <span class="ir-dot" title="IR0 (Trái ngoài)"></span>
+          <span class="ir-dot" title="IR1 (Trái)"></span>
+          <span class="ir-dot" title="IR2 (Giữa)"></span>
+          <span class="ir-dot" title="IR3 (Phải)"></span>
+          <span class="ir-dot" title="IR4 (Phải ngoài - Vạch dừng)"></span>
+          <button id="btn-clear-log" class="btn sm" style="margin-left:5px;padding:1px 5px;">Xóa</button>
+        </div>
+      </div>
+      <div id="uart-log"></div>
+    </div>
+  </div>
+
+  <!-- RIGHT SIDEBAR -->
+  <aside id="sidebar">
+    <div class="side-header">
+      <div class="side-title">🤖 Robot K230 + ESP32 Simulator</div>
+      <div class="side-sub">Sa bàn 1300×1100 mm • Tỷ lệ 1:1 (mm) • Auto-load GitHub STL</div>
+    </div>
+
+    <!-- Live Engineering Analysis -->
+    <div class="metrics-box">
+      <div class="metrics-grid">
+        <div class="metric">
+          <div class="metric-label">Kích thước xe (D×R×C)</div>
+          <div id="m-dims" class="metric-val">300 × 180 × 140 mm</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Bán kính quay R_max</div>
+          <div id="m-rmax" class="metric-val">195 mm</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Khoảng cách K230 → Tag</div>
+          <div id="m-tagdist" class="metric-val">-- mm</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Góc xiên / Kích thước ảnh</div>
+          <div id="m-tagpx" class="metric-val">--</div>
+        </div>
+      </div>
+      <div id="alert-margin" class="alert-strip alert-ok">✓ Đang kiểm tra mép sa bàn...</div>
+      <div id="alert-k230" class="alert-strip alert-ok">✓ Đang kiểm tra góc nhìn K230...</div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-model">📦 File 3D</button>
+      <button class="tab-btn" data-tab="tab-setup">⚙ Xe & K230</button>
+      <button class="tab-btn" data-tab="tab-drive">🎮 Lái & Trạm</button>
+    </div>
+
+    <!-- TAB 1: 3D MODEL (AUTO GITHUB + MANUAL) -->
+    <div id="tab-model" class="tab-content active">
+      <div class="section">
+        <div class="sec-title">
+          <span>Tự động nạp từ GitHub</span>
+          <button id="btn-reload-default" class="btn sm primary">↻ Tải lại Robot.stl</button>
+        </div>
+        <div class="model-info" id="model-status-box">
+          Đang khởi tạo và tìm file <code>./Robot.stl</code>...
+        </div>
+        <div class="dropzone" id="dropzone" style="margin-top:8px;">
+          <div style="font-weight:700;color:#e2e8f0;">Kéo thả hoặc bấm để đổi file 3D khác</div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:3px;">Hỗ trợ .STL, .OBJ, .GLB, .GLTF</div>
+          <input id="file-input" type="file" accept=".stl,.obj,.glb,.gltf" hidden />
+        </div>
+        <div class="btn-grid-2" style="margin-top:6px;">
+          <button id="btn-toggle-mesh" class="btn sm">👁 Ẩn/Hiện xe 3D</button>
+          <button id="btn-toggle-xray" class="btn sm">🔍 X-Ray (thấy IR)</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-title">Đơn vị & Chỉnh hướng trục CAD</div>
+        <div class="btn-grid-3">
+          <button class="btn sm active" data-unit="1">mm (1x)</button>
+          <button class="btn sm" data-unit="10">cm (10x)</button>
+          <button class="btn sm" data-unit="1000">m (1000x)</button>
+        </div>
+        <div class="btn-grid-2" style="margin-top:6px;">
+          <button id="btn-zup" class="btn sm warn">📐 Z-up → Y-up</button>
+          <button id="btn-reset-rot" class="btn sm">↺ Reset góc (0°)</button>
+        </div>
+        <div class="btn-grid-3">
+          <button class="btn sm" data-rot="x">Xoay X +90°</button>
+          <button class="btn sm" data-rot="y">Xoay Y +90°</button>
+          <button class="btn sm" data-rot="z">Xoay Z +90°</button>
+        </div>
+        <div id="rot-readout" style="font-size:11px;color:#94a3b8;margin-top:5px;font-family:monospace;">
+          Góc hiện tại: X=-90° | Y=0° | Z=0°
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-title">
+          <span>Căn tâm trục bánh xe (mm)</span>
+          <button id="btn-copy-cfg" class="btn sm primary">📋 Copy cấu hình</button>
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Tinh chỉnh tỷ lệ</span><span id="v-scale" class="control-val">1.00x</span></div>
+          <input id="s-scale" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Dịch Tiến / Lùi (X)</span><span id="v-offx" class="control-val">0 mm</span></div>
+          <input id="s-offx" type="range" min="-150" max="150" step="2" value="0" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Dịch Cao / Thấp (Y)</span><span id="v-offy" class="control-val">0 mm</span></div>
+          <input id="s-offy" type="range" min="-60" max="80" step="1" value="0" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Dịch Trái / Phải (Z)</span><span id="v-offz" class="control-val">0 mm</span></div>
+          <input id="s-offz" type="range" min="-100" max="100" step="2" value="0" />
+        </div>
+        <div style="font-size:10.5px;color:#94a3b8;line-height:1.4;margin-top:4px;">
+          Mẹo: Chỉnh góc & vị trí vừa khớp 1 lần rồi bấm <b>Copy cấu hình</b> dán vào <code>DEFAULT_MODEL_CONFIG</code> trong <code>index.html</code> trước khi push lên GitHub.
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: ROBOT, K230 & APRILTAG CONFIG -->
+    <div id="tab-setup" class="tab-content">
+      <div class="section">
+        <div class="sec-title">
+          <span>Kiểu cơ cấu gắp hàng</span>
+          <button id="btn-optimize" class="btn sm success">✨ Tối ưu K230</button>
+        </div>
+        <div class="btn-grid-2">
+          <button id="btn-grip-front" class="btn sm active">Trước mũi (Xoay 90°)</button>
+          <button id="btn-grip-side" class="btn sm">Bên hông (Không xoay)</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-title">Vị trí & Quang học Camera K230</div>
+        <div class="control-row">
+          <div class="control-head"><span>Độ cao gắn K230 (H)</span><span id="v-camh" class="control-val">165 mm</span></div>
+          <input id="s-camh" type="range" min="60" max="240" step="5" value="165" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Nhô về phía mũi xe</span><span id="v-camx" class="control-val">110 mm</span></div>
+          <input id="s-camx" type="range" min="-50" max="180" step="5" value="110" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Góc chúc xuống (Pitch)</span><span id="v-campitch" class="control-val">38°</span></div>
+          <input id="s-campitch" type="range" min="5" max="75" step="1" value="38" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Góc mở ống kính (FOV)</span><span id="v-camfov" class="control-val">68°</span></div>
+          <input id="s-camfov" type="range" min="45" max="120" step="2" value="68" />
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-title">Thẻ AprilTag (TAG36H11) & Mắt IR</div>
+        <div class="btn-grid-3">
+          <button class="btn sm active" data-tagmode="flat">Dán nền (0°)</button>
+          <button class="btn sm" data-tagmode="wedge">Nêm (40°)</button>
+          <button class="btn sm" data-tagmode="stand">Đứng (90°)</button>
+        </div>
+        <div class="control-row" style="margin-top:8px;">
+          <div class="control-head"><span>Cỡ khung đen AprilTag</span><span id="v-tagsize" class="control-val">55 mm</span></div>
+          <input id="s-tagsize" type="range" min="35" max="80" step="5" value="55" />
+        </div>
+        <div class="control-row">
+          <div class="control-head"><span>Khoảng cách mắt IR trước trục</span><span id="v-irx" class="control-val">105 mm</span></div>
+          <input id="s-irx" type="range" min="40" max="170" step="5" value="105" />
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: MANUAL DRIVE & STATIONS -->
+    <div id="tab-drive" class="tab-content">
+      <div class="section">
+        <div class="sec-title">Chế độ vận hành</div>
+        <div class="btn-grid-2">
+          <button id="btn-mode-auto" class="btn sm active">🤖 Tự động (FSM)</button>
+          <button id="btn-mode-manual" class="btn sm">🕹 Điều khiển tay</button>
+        </div>
+        <div class="dpad">
+          <div></div>
+          <button class="btn" data-key="w">▲</button>
+          <div></div>
+          <button class="btn" data-key="a">◀</button>
+          <button class="btn" data-key="s">▼</button>
+          <button class="btn" data-key="d">▶</button>
+        </div>
+        <div class="btn-grid-2">
+          <button id="btn-grab" class="btn sm primary">🦾 Gắp / Thả (Space)</button>
+          <button id="btn-reset-blocks" class="btn sm">📦 Xếp lại khối màu</button>
+        </div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:6px;">
+          Phím tắt khi ở chế độ tay: <b>W/A/S/D</b> hoặc <b>Mũi tên</b> để chạy, <b>Space</b> để gắp/thả khối màu gần mũi kẹp.
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-title">Gửi lệnh UART thủ công xuống K230</div>
+        <div class="btn-grid-3">
+          <button class="btn sm" data-cmd="TAG">$M,TAG</button>
+          <button class="btn sm" data-cmd="COL">$M,COL</button>
+          <button class="btn sm" data-cmd="IDLE">$M,IDLE</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-title">Bảng quy ước 4 trạm cố định</div>
+        <div class="model-info" style="font-family:monospace;font-size:11px;">
+          • <b>ID 0 (HOME)</b>: Trạm lấy hàng (Đỏ / Xanh lá / Xanh dương)<br/>
+          • <b>ID 1 (ST1)</b>: Trạm thả khối <span style="color:#f87171;">ĐỎ (RED)</span><br/>
+          • <b>ID 2 (ST2)</b>: Trạm thả khối <span style="color:#4ade80;">XANH LÁ (GRN)</span><br/>
+          • <b>ID 3 (ST3)</b>: Trạm thả khối <span style="color:#60a5fa;">XANH DƯƠNG (BLU)</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+/* ============================================================================
+ * CẤU HÌNH TỰ ĐỘNG NẠP FILE 3D KHI PUBLIC LÊN GITHUB PAGES / NETLIFY
+ * ----------------------------------------------------------------------------
+ * 1. Đặt file này là `index.html` nằm CÙNG THƯ MỤC với file `Robot.stl` trên GitHub.
+ * 2. Lưu ý tên file phân biệt chữ HOA/thường trên GitHub Pages (`Robot.stl` ≠ `robot.stl`).
+ * 3. Có thể đổi file qua URL: https://tenban.github.io/repo/?model=Robot_v2.stl
+ * 4. Sau khi chỉnh xoay/tâm xe vừa ý trên web, bấm "Copy cấu hình" dán đè vào bên dưới.
+ * ============================================================================ */
+const URL_PARAMS = new URLSearchParams(window.location.search);
+const DEFAULT_MODEL_URL = URL_PARAMS.get('model') || './Robot.stl';
+
+const DEFAULT_MODEL_CONFIG = {
+  unitScale: 1,       // 1 = mm, 10 = cm, 1000 = m
+  scaleAdjust: 1.0,   // Tinh chỉnh tỷ lệ phụ
+  rotX: -90,          // Độ (-90 thường dùng cho file Autodesk Fusion/Inventor Z-up -> Y-up)
+  rotY: 0,            // Độ (thử 90, 180, 270 nếu đầu xe đang quay sai chiều)
+  rotZ: 0,            // Độ
+  offsetX: 0,         // Dịch Tiến(+)/Lùi(-) theo trục dài xe (mm)
+  offsetY: 0,         // Dịch Cao(+)/Thấp(-) so với sàn Y=0 (mm)
+  offsetZ: 0          // Dịch Phải(+)/Trái(-) so với đường line (mm)
+};
+
+/* ============================================================================
+ * THÔNG SỐ SA BÀN THỰC TẾ: SaBan_1300x1100_IN.pdf (1 đơn vị = 1 mm)
+ * Hệ tọa độ Three.js: X = Phải(+), Y = Lên trên(+), Z = Xuống dưới(+)
+ * Tâm sa bàn tại (0, 0, 0) -> X ∈ [-650, +650], Z ∈ [-550, +550]
+ * ============================================================================ */
+const MAT_W = 1300;
+const MAT_H = 1100;
+const LINE_W = 24;
+const TRACK_HALF_X = 460; // Đường line từ x = -460 đến +460 (rộng 920 mm)
+const TRACK_HALF_Z = 370; // Đường line từ z = -370 đến +370 (cao 740 mm)
+const CORNER_R = 175;     // Bán kính bo cong 4 góc
+
+// Thông số 4 trạm cố định (chạy ngược chiều kim đồng hồ: HOME -> ST1 -> ST2 -> ST3)
+const STATIONS = [
+  {
+    id: 0, name: 'HOME', role: 'PICK', colorKey: null, label: 'HOME (Lấy hàng)',
+    colorHex: '#64748b',
+    stopPos: { x: 0, z: TRACK_HALF_Z },
+    heading: 0, // Chạy sang phải (+X)
+    zonePos: { x: 0, z: TRACK_HALF_Z + 110 }, // Ô nét đứt 150x150 bên phải line (phía dưới)
+    tagPos:  { x: 175, z: TRACK_HALF_Z + 72 }, // Phía trước mặt trạm theo chiều chạy
+    outwardDir: { x: 0, z: 1 }
+  },
+  {
+    id: 1, name: 'ST1', role: 'DROP', colorKey: 'RED', label: 'ST1 (Thả ĐỎ)',
+    colorHex: '#ef4444',
+    stopPos: { x: TRACK_HALF_X, z: 0 },
+    heading: -Math.PI / 2, // Chạy lên trên (-Z)
+    zonePos: { x: TRACK_HALF_X + 110, z: 0 },
+    tagPos:  { x: TRACK_HALF_X + 72, z: -175 },
+    outwardDir: { x: 1, z: 0 }
+  },
+  {
+    id: 2, name: 'ST2', role: 'DROP', colorKey: 'GRN', label: 'ST2 (Thả XANH LÁ)',
+    colorHex: '#22c55e',
+    stopPos: { x: 0, z: -TRACK_HALF_Z },
+    heading: Math.PI, // Chạy sang trái (-X)
+    zonePos: { x: 0, z: -TRACK_HALF_Z - 110 },
+    tagPos:  { x: -175, z: -TRACK_HALF_Z - 72 },
+    outwardDir: { x: 0, z: -1 }
+  },
+  {
+    id: 3, name: 'ST3', role: 'DROP', colorKey: 'BLU', label: 'ST3 (Thả XANH DƯƠNG)',
+    colorHex: '#3b82f6',
+    stopPos: { x: -TRACK_HALF_X, z: 0 },
+    heading: Math.PI / 2, // Chạy xuống dưới (+Z)
+    zonePos: { x: -TRACK_HALF_X - 110, z: 0 },
+    tagPos:  { x: -TRACK_HALF_X - 72, z: 175 },
+    outwardDir: { x: -1, z: 0 }
+  }
+];
+
+/* ============================================================================
+ * TRẠNG THÁI MÔ PHỎNG
+ * ============================================================================ */
+const state = {
+  running: false,
+  mode: 'AUTO',         // 'AUTO' | 'MANUAL'
+  gripMode: 'FRONT',    // 'FRONT' (xoay 90) | 'SIDE' (không xoay)
+  simSpeed: 1.0,
+  camPreset: 'iso',
+
+  // Vị trí & hướng robot (tâm trục bánh xe)
+  // heading = 0 hướng +X, -PI/2 hướng -Z (lên trên), PI hướng -X, +PI/2 hướng +Z
+  robot: {
+    x: -140,
+    z: TRACK_HALF_Z,
+    heading: 0,
+    length: 300,
+    width: 185,
+    height: 140,
+    irOffsetX: 105,
+    camH: 165,
+    camX: 110,
+    camPitch: 38,
+    camFov: 68,
+    carrying: null // block object
+  },
+
+  // AprilTag config
+  tagMode: 'flat', // 'flat' (0 deg) | 'wedge' (40 deg) | 'stand' (90 deg)
+  tagSize: 55,
+
+  // K230 vision state
+  k230Mode: 'TAG', // 'TAG' | 'COL' | 'IDLE'
+  lastDetection: null,
+
+  // FSM Auto
+  fsm: 'FOLLOW_LINE',
+  fsmTimer: 0,
+  activeStation: null,
+  targetDropId: null,
+  turnStartHeading: 0,
+  turnTargetHeading: 0,
+  moveStartPos: { x: 0, z: 0 },
+  moveTargetDist: 0,
+  ignoreTabTimer: 0,
+
+  // Manual keys
+  keys: { w: false, a: false, s: false, d: false },
+
+  // Custom 3D model state
+  modelCfg: { ...DEFAULT_MODEL_CONFIG },
+  hasCustomModel: false,
+  customModelName: '',
+  xrayMode: false
+};
+
+/* ============================================================================
+ * KHỞI TẠO THREE.JS SCENE & RENDERERS
+ * ============================================================================ */
+const viewportWrap = document.getElementById('viewport-wrap');
+const mainCanvas = document.getElementById('three-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas: mainCanvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const k230Canvas = document.getElementById('k230-canvas');
+const k230Renderer = new THREE.WebGLRenderer({ canvas: k230Canvas, antialias: true });
+k230Renderer.setSize(320, 240, false);
+const k230Hud = document.getElementById('k230-hud');
+const k230Ctx = k230Hud.getContext('2d');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1120);
+
+const mainCamera = new THREE.PerspectiveCamera(45, 1, 5, 6000);
+mainCamera.position.set(0, 1380, 980);
+
+const controls = new OrbitControls(mainCamera, mainCanvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI / 2 - 0.03;
+controls.target.set(0, 0, 40);
+
+// Ánh sáng
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.72);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+dirLight.position.set(450, 1100, 600);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.left = -850;
+dirLight.shadow.camera.right = 850;
+dirLight.shadow.camera.top = 750;
+dirLight.shadow.camera.bottom = -750;
+dirLight.shadow.camera.near = 200;
+dirLight.shadow.camera.far = 2400;
+scene.add(dirLight);
+
+const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.35);
+fillLight.position.set(-600, 500, -400);
+scene.add(fillLight);
+
+// Sàn grid tham chiếu rộng hơn sa bàn để nhìn rõ xe có tràn mép hay không
+const floorGrid = new THREE.GridHelper(2600, 26, 0x334155, 0x1e293b);
+floorGrid.position.y = -2;
+scene.add(floorGrid);
+
+/* ============================================================================
+ * TẠO TEXTURE SA BÀN 1300×1100 mm & APRILTAG TAG36H11
+ * ============================================================================ */
+function createArenaTexture() {
+  const scale = 2; // 2600 x 2200 px cho cực nét
+  const c = document.createElement('canvas');
+  c.width = MAT_W * scale;
+  c.height = MAT_H * scale;
+  const ctx = c.getContext('2d');
+
+  // Nền bạt trắng mờ
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  // Lưới mờ 100mm
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = 2;
+  for (let x = 0; x <= MAT_W; x += 100) {
+    ctx.beginPath(); ctx.moveTo(x * scale, 0); ctx.lineTo(x * scale, c.height); ctx.stroke();
+  }
+  for (let z = 0; z <= MAT_H; z += 100) {
+    ctx.beginPath(); ctx.moveTo(0, z * scale); ctx.lineTo(c.width, z * scale); ctx.stroke();
+  }
+
+  // Viền mép bạt
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, c.width - 8, c.height - 8);
+
+  const toCX = (wx) => (wx + MAT_W / 2) * scale;
+  const toCZ = (wz) => (wz + MAT_H / 2) * scale;
+
+  // Vẽ đường line đen bo tròn 4 góc
+  const xL = toCX(-TRACK_HALF_X);
+  const xR = toCX(TRACK_HALF_X);
+  const zT = toCZ(-TRACK_HALF_Z);
+  const zB = toCZ(TRACK_HALF_Z);
+  const R = CORNER_R * scale;
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = LINE_W * scale;
+  ctx.beginPath();
+  ctx.moveTo(xL + R, zT);
+  ctx.lineTo(xR - R, zT);
+  ctx.arcTo(xR, zT, xR, zT + R, R);
+  ctx.lineTo(xR, zB - R);
+  ctx.arcTo(xR, zB, xR - R, zB, R);
+  ctx.lineTo(xL + R, zB);
+  ctx.arcTo(xL, zB, xL, zB - R, R);
+  ctx.lineTo(xL, zT + R);
+  ctx.arcTo(xL, zT, xL + R, zT, R);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Mũi tên chỉ hướng ngược chiều kim đồng hồ (như file PDF gốc)
+  function drawArrow(wx1, wz1, wx2, wz2) {
+    const x1 = toCX(wx1), y1 = toCZ(wz1), x2 = toCX(wx2), y2 = toCZ(wz2);
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.fillStyle = '#94a3b8';
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 24 * Math.cos(ang - 0.45), y2 - 24 * Math.sin(ang - 0.45));
+    ctx.lineTo(x2 - 24 * Math.cos(ang + 0.45), y2 - 24 * Math.sin(ang + 0.45));
+    ctx.closePath(); ctx.fill();
+  }
+  drawArrow(-220, 305, -110, 305);   // dưới -> phải
+  drawArrow(395, 110, 395, -10);     // phải -> lên
+  drawArrow(220, -305, 110, -305);   // trên -> trái
+  drawArrow(-395, -110, -395, 10);   // trái -> xuống
+
+  // Vẽ 4 vạch dừng băng dính đen (ngay tâm trạm) & 4 ô trạm nét đứt
+  STATIONS.forEach(st => {
+    // Vạch ngang băng dính đen dài 48mm nhô sang bên phải đường line
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = LINE_W * scale;
+    ctx.beginPath();
+    ctx.moveTo(toCX(st.stopPos.x), toCZ(st.stopPos.z));
+    ctx.lineTo(
+      toCX(st.stopPos.x + st.outwardDir.x * 48),
+      toCZ(st.stopPos.z + st.outwardDir.z * 48)
+    );
+    ctx.stroke();
+
+    // Ô vuông nét đứt 150x150 mm
+    const zSize = 150 * scale;
+    const zx = toCX(st.zonePos.x) - zSize / 2;
+    const zz = toCZ(st.zonePos.z) - zSize / 2;
+    ctx.save();
+    ctx.strokeStyle = st.colorHex;
+    ctx.lineWidth = 5;
+    ctx.setLineDash([16, 12]);
+    ctx.strokeRect(zx, zz, zSize, zSize);
+    ctx.restore();
+
+    // Nhãn trạm
+    ctx.fillStyle = st.colorHex;
+    ctx.font = 'bold 34px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(st.name, toCX(st.zonePos.x), zz + 38);
+    ctx.font = '600 22px Segoe UI, sans-serif';
+    ctx.fillText(st.role === 'PICK' ? 'Lấy khối màu' : `Thả ${st.colorKey}`, toCX(st.zonePos.x), zz + zSize - 16);
+  });
+
+  // Thước tỷ lệ 100 mm ở góc dưới trái
+  const sx = toCX(-590), sz = toCZ(495);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(sx, sz); ctx.lineTo(sx + 100 * scale, sz);
+  ctx.moveTo(sx, sz - 14); ctx.lineTo(sx, sz + 14);
+  ctx.moveTo(sx + 50 * scale, sz - 9); ctx.lineTo(sx + 50 * scale, sz + 9);
+  ctx.moveTo(sx + 100 * scale, sz - 14); ctx.lineTo(sx + 100 * scale, sz + 14);
+  ctx.stroke();
+  ctx.fillStyle = '#334155';
+  ctx.font = 'bold 26px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('100 mm', sx + 50 * scale, sz + 38);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const matMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(MAT_W, MAT_H),
+  new THREE.MeshStandardMaterial({ map: createArenaTexture(), roughness: 0.92, metalness: 0.0 })
+);
+matMesh.rotation.x = -Math.PI / 2;
+matMesh.receiveShadow = true;
+scene.add(matMesh);
+
+// Tạo texture thẻ AprilTag TAG36H11 sắc nét (10x10 ô gồm viền trắng + khung đen + 6x6 mã hóa)
+const TAG_PATTERNS = [
+  [0,1,0,1,1,0, 1,0,1,0,0,1, 0,0,1,1,0,1, 1,1,0,0,1,0, 0,1,1,0,0,1, 1,0,0,1,1,0], // ID 0
+  [1,0,1,1,0,0, 0,1,0,0,1,1, 1,1,0,1,0,0, 0,0,1,0,1,1, 1,0,1,1,0,1, 0,1,0,0,1,0], // ID 1
+  [0,0,1,0,1,1, 1,1,0,1,0,0, 0,1,1,0,1,0, 1,0,0,1,0,1, 0,1,0,1,1,0, 1,1,1,0,0,1], // ID 2
+  [1,1,0,0,1,0, 0,0,1,1,0,1, 1,0,0,1,1,0, 0,1,1,0,0,1, 1,1,0,1,0,0, 0,0,1,0,1,1]  // ID 3
+];
+
+function createAprilTagTexture(id) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+
+  const cell = size / 10; // 1 ô viền trắng mỗi bên, 1 ô khung đen mỗi bên, 6x6 bên trong
+  ctx.fillStyle = '#09090b';
+  ctx.fillRect(cell, cell, cell * 8, cell * 8);
+
+  const pat = TAG_PATTERNS[id % TAG_PATTERNS.length];
+  for (let r = 0; r < 6; r++) {
+    for (let col = 0; col < 6; col++) {
+      ctx.fillStyle = pat[r * 6 + col] ? '#ffffff' : '#09090b';
+      ctx.fillRect((2 + col) * cell, (2 + r) * cell, cell + 0.5, cell + 0.5);
+    }
+  }
+  ctx.fillStyle = '#334155';
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`TAG36H11 ID:${id}`, size / 2, size - 5);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Tạo 4 cụm AprilTag (có thể đổi phẳng/nêm/đứng động)
+const tagObjects = [];
+const tagGroup = new THREE.Group();
+scene.add(tagGroup);
+
+function rebuildAprilTags() {
+  while (tagGroup.children.length) tagGroup.remove(tagGroup.children[0]);
+  tagObjects.length = 0;
+
+  const fullSize = state.tagSize * 1.25; // Gồm viền trắng 25%
+  STATIONS.forEach(st => {
+    const holder = new THREE.Group();
+    holder.position.set(st.tagPos.x, 0, st.tagPos.z);
+
+    // Xoay hướng mặt thẻ quay về phía xe đang chạy tới (ngược vector heading)
+    // Heading = 0 -> xe đi +X -> thẻ phải hướng mặt về -X
+    const faceAngle = st.heading + Math.PI;
+    // Trong Three.js, rotation.y = theta xoay +Z về (sin theta, 0, cos theta)
+    // Muốn +Z của holder hướng theo (cos(faceAngle), 0, sin(faceAngle)):
+    const rotY = Math.atan2(Math.cos(faceAngle), Math.sin(faceAngle));
+    holder.rotation.y = rotY;
+
+    const planeGeo = new THREE.PlaneGeometry(fullSize, fullSize);
+    const planeMat = new THREE.MeshStandardMaterial({
+      map: createAprilTagTexture(st.id),
+      roughness: 0.9,
+      side: THREE.DoubleSide
+    });
+    const tagMesh = new THREE.Mesh(planeGeo, planeMat);
+
+    let tiltRad = 0;
+    if (state.tagMode === 'flat') {
+      tiltRad = 0;
+      tagMesh.rotation.x = -Math.PI / 2;
+      tagMesh.position.y = 0.8;
+    } else if (state.tagMode === 'wedge') {
+      tiltRad = THREE.MathUtils.degToRad(40);
+      tagMesh.rotation.x = -(Math.PI / 2 - tiltRad);
+      tagMesh.position.y = (fullSize / 2) * Math.sin(tiltRad) + 1;
+      // Thêm đế nêm
+      const wedgeH = fullSize * Math.sin(tiltRad);
+      const wedgeD = fullSize * Math.cos(tiltRad);
+      const wedgeMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(fullSize, wedgeH * 0.5, wedgeD * 0.5),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 })
+      );
+      wedgeMesh.position.set(0, wedgeH * 0.25, -wedgeD * 0.18);
+      holder.add(wedgeMesh);
+    } else {
+      tiltRad = Math.PI / 2;
+      tagMesh.rotation.x = 0;
+      tagMesh.position.y = fullSize / 2 + 2;
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(fullSize, 4, 20),
+        new THREE.MeshStandardMaterial({ color: 0x334155 })
+      );
+      base.position.set(0, 2, -8);
+      holder.add(base);
+    }
+
+    holder.add(tagMesh);
+    tagGroup.add(holder);
+
+    // Lưu vector pháp tuyến (normal) của mặt thẻ trong không gian thế giới
+    tagObjects.push({
+      station: st,
+      holder,
+      mesh: tagMesh,
+      fullSize,
+      blackSize: state.tagSize
+    });
+  });
+}
+
+/* ============================================================================
+ * TẠO 3 KHỐI MÀU (ĐỎ, XANH LÁ, XANH DƯƠNG) TẠI HOME
+ * ============================================================================ */
+const BLOCK_SIZE = 44;
+const blocks = [];
+const BLOCK_DEFS = [
+  { key: 'RED', targetId: 1, hex: 0xef4444, homeOff: { x: 0, z: -26 } },
+  { key: 'GRN', targetId: 2, hex: 0x22c55e, homeOff: { x: -34, z: 26 } },
+  { key: 'BLU', targetId: 3, hex: 0x3b82f6, homeOff: { x: 34, z: 26 } }
+];
+
+function initBlocks() {
+  blocks.forEach(b => scene.remove(b.mesh));
+  blocks.length = 0;
+  const home = STATIONS[0].zonePos;
+  BLOCK_DEFS.forEach(def => {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE),
+      new THREE.MeshStandardMaterial({ color: def.hex, roughness: 0.45 })
+    );
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.position.set(home.x + def.homeOff.x, BLOCK_SIZE / 2, home.z + def.homeOff.z);
+    scene.add(mesh);
+    blocks.push({
+      key: def.key,
+      targetId: def.targetId,
+      hex: def.hex,
+      mesh,
+      delivered: false
+    });
+  });
+}
+
+/* ============================================================================
+ * CỤM ROBOT 3D (CHỨA MÔ HÌNH MẶC ĐỊNH + KHUNG CHỨA FILE 3D TỰ NẠP)
+ * Local Robot Frame: +X = Đầu xe (Mũi), +Y = Lên trên, +Z = Bên phải xe
+ * ============================================================================ */
+const robotRoot = new THREE.Group();
+scene.add(robotRoot);
+
+// 1. Mô hình mặc định (hiện khi chưa có STL hoặc đang tải)
+const defaultModelGroup = new THREE.Group();
+robotRoot.add(defaultModelGroup);
+
+function buildDefaultRobotMesh() {
+  while (defaultModelGroup.children.length) defaultModelGroup.remove(defaultModelGroup.children[0]);
+  const L = 270, W = 175, H = 85;
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(L, 42, W),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.25 })
+  );
+  body.position.set(15, 42, 0);
+  body.castShadow = true;
+  defaultModelGroup.add(body);
+
+  // ESP32 board
+  const esp = new THREE.Mesh(
+    new THREE.BoxGeometry(58, 8, 32),
+    new THREE.MeshStandardMaterial({ color: 0x0f766e })
+  );
+  esp.position.set(-20, 67, 0);
+  defaultModelGroup.add(esp);
+
+  // 2 bánh chủ động đặt tại X = 0
+  const wheelGeo = new THREE.CylinderGeometry(33, 33, 24, 24);
+  wheelGeo.rotateX(Math.PI / 2);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.9 });
+  [-W / 2 - 12, W / 2 + 12].forEach(z => {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(0, 33, z);
+    w.castShadow = true;
+    defaultModelGroup.add(w);
+  });
+
+  // Tay kẹp mô phỏng
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.3 });
+  const clawL = new THREE.Mesh(new THREE.BoxGeometry(42, 16, 8), gripMat);
+  const clawR = new THREE.Mesh(new THREE.BoxGeometry(42, 16, 8), gripMat);
+  clawL.position.set(162, 24, -26);
+  clawR.position.set(162, 24, 26);
+  defaultModelGroup.add(clawL, clawR);
+}
+buildDefaultRobotMesh();
+
+// 2. Container cho file 3D người dùng (Robot.stl)
+const customModelHolder = new THREE.Group();
+robotRoot.add(customModelHolder);
+let rawCustomObject = null;
+
+// 3. Thanh 5 mắt hồng ngoại dò line (luôn bám theo tọa độ thực tế)
+const irBarGroup = new THREE.Group();
+robotRoot.add(irBarGroup);
+const irBarMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(16, 8, 96),
+  new THREE.MeshStandardMaterial({ color: 0x111827 })
+);
+irBarGroup.add(irBarMesh);
+const irLedMeshes = [];
+const IR_OFFSETS_Z = [-38, -19, 0, 19, 38];
+IR_OFFSETS_Z.forEach(oz => {
+  const led = new THREE.Mesh(
+    new THREE.SphereGeometry(4, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0x334155 })
+  );
+  led.position.set(0, 6, oz);
+  irBarGroup.add(led);
+  irLedMeshes.push(led);
+});
+
+// 4. Cụm Camera K230 + Nón FOV trực quan
+const k230Mount = new THREE.Group();
+robotRoot.add(k230Mount);
+
+const k230Body = new THREE.Mesh(
+  new THREE.BoxGeometry(24, 24, 34),
+  new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 })
+);
+k230Mount.add(k230Body);
+const k230Lens = new THREE.Mesh(
+  new THREE.CylinderGeometry(8, 8, 10, 16),
+  new THREE.MeshStandardMaterial({ color: 0x09090b })
+);
+k230Lens.rotation.z = Math.PI / 2;
+k230Lens.position.x = 15;
+k230Mount.add(k230Lens);
+
+// Virtual Three.js Camera gắn thẳng vào k230Mount (nhìn theo +X)
+const k230Camera = new THREE.PerspectiveCamera(68, 320 / 240, 10, 2200);
+k230Camera.rotation.y = -Math.PI / 2; // Mặc định camera nhìn -Z; xoay -90 deg quanh Y để nhìn +X
+k230Mount.add(k230Camera);
+
+// Nón FOV bán trong suốt trên sa bàn
+let fovConeMesh = null;
+function updateK230Hardware() {
+  irBarGroup.position.set(state.robot.irOffsetX, 10, 0);
+  k230Mount.position.set(state.robot.camX, state.robot.camH, 0);
+  // Chúc xuống: xoay quanh trục Z âm (vì +X hướng trước, +Y hướng lên)
+  k230Mount.rotation.set(0, 0, -THREE.MathUtils.degToRad(state.robot.camPitch));
+
+  k230Camera.fov = state.robot.camFov;
+  k230Camera.updateProjectionMatrix();
+
+  if (fovConeMesh) k230Mount.remove(fovConeMesh);
+  const coneLen = 360;
+  const halfH = Math.tan(THREE.MathUtils.degToRad(state.robot.camFov / 2)) * coneLen;
+  const halfW = halfH * (320 / 240);
+  const pts = [
+    new THREE.Vector3(14, 0, 0),
+    new THREE.Vector3(coneLen, halfH, halfW),
+    new THREE.Vector3(coneLen, halfH, -halfW),
+    new THREE.Vector3(coneLen, -halfH, -halfW),
+    new THREE.Vector3(coneLen, -halfH, halfW)
+  ];
+  const geo = new THREE.BufferGeometry();
+  const idx = [0,1,2, 0,2,3, 0,3,4, 0,4,1];
+  const pos = [];
+  idx.forEach(i => pos.push(pts[i].x, pts[i].y, pts[i].z));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  fovConeMesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshBasicMaterial({
+      color: 0x22c55e, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false
+    })
+  );
+  k230Mount.add(fovConeMesh);
+}
+
+// 5. Vòng tròn bán kính quay R_max quanh trục bánh xe
+let radiusCircle = null;
+function updateRadiusRing() {
+  if (radiusCircle) robotRoot.remove(radiusCircle);
+  const R = getTurningRadius();
+  const segs = 64;
+  const pts = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(a) * R, 2.5, Math.sin(a) * R));
+  }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  radiusCircle = new THREE.Line(
+    geo,
+    new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 14, gapSize: 10, transparent: true, opacity: 0.75 })
+  );
+  radiusCircle.computeLineDistances();
+  robotRoot.add(radiusCircle);
+}
+
+function getTurningRadius() {
+  // Ước lượng bán kính quét lớn nhất từ trục bánh xe (0,0) đến góc xa nhất của xe
+  const halfL = state.robot.length * 0.56;
+  const halfW = state.robot.width * 0.5;
+  return Math.round(Math.hypot(halfL, halfW));
+}
+
+/* ============================================================================
+ * NẠP & CĂN CHỈNH FILE 3D (.STL / .OBJ / .GLB) — SỬA TRIỆT ĐỂ LỖI LỆCH GỐC CAD
+ * ============================================================================ */
+const stlLoader = new STLLoader();
+const objLoader = new OBJLoader();
+const gltfLoader = new GLTFLoader();
+
+function setLoadingBanner(show, text = '') {
+  const el = document.getElementById('load-banner');
+  el.style.display = show ? 'flex' : 'none';
+  if (text) document.getElementById('load-text').textContent = text;
+}
+
+function setModelStatusHTML(html) {
+  document.getElementById('model-status-box').innerHTML = html;
+}
+
+function applyXrayToCustom() {
+  if (!rawCustomObject) return;
+  rawCustomObject.traverse(child => {
+    if (child.isMesh && child.material) {
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach(m => {
+        m.transparent = state.xrayMode;
+        m.opacity = state.xrayMode ? 0.38 : 1.0;
+        m.needsUpdate = true;
+      });
+    }
+  });
+}
+
+function alignCustomModel() {
+  if (!rawCustomObject) return;
+  const cfg = state.modelCfg;
+  const totalScale = cfg.unitScale * cfg.scaleAdjust;
+
+  // Reset transform để tính hộp bao sạch trong hệ tọa độ cục bộ của robotRoot
+  rawCustomObject.position.set(0, 0, 0);
+  rawCustomObject.scale.set(totalScale, totalScale, totalScale);
+  rawCustomObject.rotation.set(
+    THREE.MathUtils.degToRad(cfg.rotX),
+    THREE.MathUtils.degToRad(cfg.rotY),
+    THREE.MathUtils.degToRad(cfg.rotZ)
+  );
+  rawCustomObject.updateMatrixWorld(true);
+
+  // Tính bounding box theo không gian cục bộ (bằng cách gắn vào nhóm tạm gốc 0)
+  const tempBox = new THREE.Box3();
+  const invRoot = new THREE.Matrix4().copy(customModelHolder.matrixWorld).invert();
+  rawCustomObject.traverse(child => {
+    if (child.isMesh && child.geometry) {
+      child.geometry.computeBoundingBox();
+      const b = child.geometry.boundingBox.clone();
+      const localMat = new THREE.Matrix4().multiplyMatrices(invRoot, child.matrixWorld);
+      b.applyMatrix4(localMat);
+      tempBox.union(b);
+    }
+  });
+
+  if (!tempBox.isEmpty()) {
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    tempBox.getSize(size);
+    tempBox.getCenter(center);
+
+    // Đưa tâm X, Z về đúng (0, 0) của trục bánh xe và mặt đáy chạm sàn Y = 0
+    rawCustomObject.position.set(
+      -center.x + cfg.offsetX,
+      -tempBox.min.y + cfg.offsetY,
+      -center.z + cfg.offsetZ
+    );
+
+    // Cập nhật kích thước thật vào bộ tính toán kỹ thuật
+    state.robot.length = Math.max(80, Math.round(size.x));
+    state.robot.height = Math.max(40, Math.round(size.y));
+    state.robot.width  = Math.max(80, Math.round(size.z));
+    updateRadiusRing();
+    updateEngineeringMetrics();
+
+    document.getElementById('rot-readout').textContent =
+      `Góc hiện tại: X=${cfg.rotX}° | Y=${cfg.rotY}° | Z=${cfg.rotZ}°`;
+
+    setModelStatusHTML(
+      `<b style="color:#4ade80;">✓ Đã nạp: ${state.customModelName}</b><br/>` +
+      `Kích thước đo được: <b>${state.robot.length} × ${state.robot.width} × ${state.robot.height} mm</b>`
+    );
+  }
+}
+
+function attachLoadedObject(object, fileName) {
+  while (customModelHolder.children.length) customModelHolder.remove(customModelHolder.children[0]);
+
+  // Dịch đỉnh lưới về tâm ngay từ đầu để tránh sai số số thực khi gốc CAD ở xa hàng nghìn mm
+  const initBox = new THREE.Box3().setFromObject(object);
+  const initCenter = new THREE.Vector3();
+  initBox.getCenter(initCenter);
+
+  const wrapper = new THREE.Group();
+  object.position.sub(initCenter);
+  wrapper.add(object);
+
+  wrapper.traverse(child => {
+    if (child.isMesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+      if (child.geometry && !child.geometry.attributes.normal) {
+        child.geometry.computeVertexNormals();
+      }
+    }
+  });
+
+  rawCustomObject = wrapper;
+  customModelHolder.add(rawCustomObject);
+  defaultModelGroup.visible = false;
+  state.hasCustomModel = true;
+  state.customModelName = fileName;
+
+  applyXrayToCustom();
+  alignCustomModel();
+  logUART('SYS', `Đã tự động căn tâm & nạp 3D: ${fileName} (${state.robot.length}×${state.robot.width}×${state.robot.height} mm)`, 'rx');
+}
+
+function parseSTLBuffer(buffer, fileName) {
+  const geo = stlLoader.parse(buffer);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x94a3b8, roughness: 0.42, metalness: 0.25
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  attachLoadedObject(mesh, fileName);
+}
+
+// Tự động fetch ./Robot.stl khi mở trang trên GitHub Pages / HTTP Server
+async function autoLoadDefaultModel() {
+  setLoadingBanner(true, `Đang tự động tải ${DEFAULT_MODEL_URL} ...`);
+  const ext = DEFAULT_MODEL_URL.split('?')[0].split('.').pop().toLowerCase();
+
+  try {
+    const resp = await fetch(DEFAULT_MODEL_URL);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const contentLen = Number(resp.headers.get('content-length')) || 0;
+
+    if (ext === 'stl') {
+      let buffer;
+      if (resp.body && contentLen > 0) {
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.length;
+          const pct = Math.min(100, Math.round((loaded / contentLen) * 100));
+          setLoadingBanner(true, `Đang tải ${DEFAULT_MODEL_URL} ... ${pct}%`);
+        }
+        const merged = new Uint8Array(loaded);
+        let offset = 0;
+        for (const ch of chunks) { merged.set(ch, offset); offset += ch.length; }
+        buffer = merged.buffer;
+      } else {
+        buffer = await resp.arrayBuffer();
+      }
+      parseSTLBuffer(buffer, DEFAULT_MODEL_URL.replace('./', ''));
+    } else if (ext === 'obj') {
+      const text = await resp.text();
+      const obj = objLoader.parse(text);
+      attachLoadedObject(obj, DEFAULT_MODEL_URL.replace('./', ''));
+    } else if (ext === 'glb' || ext === 'gltf') {
+      const buffer = await resp.arrayBuffer();
+      gltfLoader.parse(buffer, '', gltf => {
+        attachLoadedObject(gltf.scene, DEFAULT_MODEL_URL.replace('./', ''));
+      });
+    }
+  } catch (err) {
+    const isFileProto = window.location.protocol === 'file:';
+    const hint = isFileProto
+      ? `Trình duyệt chặn tự tải file khi mở trực tiếp bằng <code>file://</code>. Khi đẩy lên <b>GitHub Pages</b> sẽ tự nạp <code>${DEFAULT_MODEL_URL}</code>! Hiện tại bạn có thể kéo thả file vào khung dưới để test ngay.`
+      : `Chưa thấy file <code>${DEFAULT_MODEL_URL}</code> cùng thư mục (${err.message}). Đang dùng xe 3D mẫu — hãy đẩy <b>Robot.stl</b> cùng cấp với <code>index.html</code> trên GitHub.`;
+    setModelStatusHTML(`<span style="color:#fbbf24;">⚠ ${hint}</span>`);
+    logUART('SYS', `Không tự tải được ${DEFAULT_MODEL_URL} (${err.message}) -> dùng xe mẫu.`, 'warn');
+  } finally {
+    setLoadingBanner(false);
+  }
+}
+
+// Tải file thủ công từ máy tính (kéo thả / bấm chọn)
+function handleLocalFile(file) {
+  if (!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+  setLoadingBanner(true, `Đang đọc ${file.name}...`);
+  const reader = new FileReader();
+
+  reader.onload = (e) => {
+    try {
+      if (ext === 'stl') {
+        parseSTLBuffer(e.target.result, file.name);
+      } else if (ext === 'obj') {
+        attachLoadedObject(objLoader.parse(e.target.result), file.name);
+      } else if (ext === 'glb' || ext === 'gltf') {
+        gltfLoader.parse(e.target.result, '', gltf => attachLoadedObject(gltf.scene, file.name));
+      } else {
+        alert('Chỉ hỗ trợ file .STL, .OBJ, .GLB hoặc .GLTF');
+      }
+    } catch (err) {
+      logUART('ERR', `Lỗi đọc file 3D: ${err.message}`, 'err');
+    } finally {
+      setLoadingBanner(false);
+    }
+  };
+  if (ext === 'obj') reader.readAsText(file);
+  else reader.readAsArrayBuffer(file);
+}
+
+/* ============================================================================
+ * TOÁN HỌC DÒ LINE (5 MẮT HỒNG NGOẠI) & QUANG HỌC CAMERA K230
+ * ============================================================================ */
+function distToTrackCenter(wx, wz) {
+  // Đường line là hình chữ nhật bo góc (Rounded Rect) tâm (0,0), nửa cạnh (TRACK_HALF_X, TRACK_HALF_Z), bo góc CORNER_R
+  const bx = TRACK_HALF_X - CORNER_R;
+  const bz = TRACK_HALF_Z - CORNER_R;
+  const ax = Math.abs(wx);
+  const az = Math.abs(wz);
+
+  if (ax >= bx && az >= bz) {
+    const d = Math.hypot(ax - bx, az - bz);
+    return Math.abs(d - CORNER_R);
+  }
+  const dx = Math.abs(ax - TRACK_HALF_X);
+  const dz = Math.abs(az - TRACK_HALF_Z);
+  return Math.min(dx, dz);
+}
+
+function isOnBlackLineOrTab(wx, wz) {
+  if (distToTrackCenter(wx, wz) <= LINE_W / 2 + 2) return true;
+  // Kiểm tra 4 vạch băng dính dừng tại tâm trạm
+  for (const st of STATIONS) {
+    const vx = wx - st.stopPos.x;
+    const vz = wz - st.stopPos.z;
+    const along = vx * st.outwardDir.x + vz * st.outwardDir.z;
+    const perp = Math.abs(-vx * st.outwardDir.z + vz * st.outwardDir.x);
+    if (along >= 0 && along <= 50 && perp <= LINE_W / 2 + 2) return true;
+  }
+  return false;
+}
+
+function readIRSensors() {
+  const cosH = Math.cos(state.robot.heading);
+  const sinH = Math.sin(state.robot.heading);
+  const readings = [];
+  const irDots = document.querySelectorAll('#ir-dots .ir-dot');
+
+  IR_OFFSETS_Z.forEach((oz, i) => {
+    // Local (+X = trước, +Z = phải) -> World:
+    // forward = (cosH, sinH), right = (-sinH, cosH)
+    const wx = state.robot.x + state.robot.irOffsetX * cosH - oz * sinH;
+    const wz = state.robot.z + state.robot.irOffsetX * sinH + oz * cosH;
+    const on = isOnBlackLineOrTab(wx, wz);
+    readings.push(on ? 1 : 0);
+    if (irDots[i]) irDots[i].classList.toggle('on', on);
+    if (irLedMeshes[i]) irLedMeshes[i].material.color.setHex(on ? 0xef4444 : 0x334155);
+  });
+  return readings;
+}
+
+// Mô phỏng thuật toán find_apriltags & find_blobs trên ảnh 320x240 của K230
+function runK230VisionAndHUD() {
+  k230Camera.updateMatrixWorld(true);
+  k230Renderer.render(scene, k230Camera);
+
+  k230Ctx.clearRect(0, 0, 320, 240);
+
+  // Chữ thập tâm ảnh
+  k230Ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  k230Ctx.lineWidth = 1;
+  k230Ctx.beginPath();
+  k230Ctx.moveTo(160, 0); k230Ctx.lineTo(160, 240);
+  k230Ctx.moveTo(0, 120); k230Ctx.lineTo(320, 120);
+  k230Ctx.stroke();
+
+  const camWorldPos = new THREE.Vector3();
+  k230Camera.getWorldPosition(camWorldPos);
+  const camWorldDir = new THREE.Vector3();
+  k230Camera.getWorldDirection(camWorldDir);
+
+  let bestTagInfo = null;
+  let fovColor = 0x38bdf8;
+
+  if (state.k230Mode === 'TAG') {
+    for (const tObj of tagObjects) {
+      const worldCenter = new THREE.Vector3();
+      tObj.mesh.getWorldPosition(worldCenter);
+
+      // Tính 4 góc của khung đen thẻ trong thế giới -> chiếu sang ảnh 320x240
+      const half = tObj.blackSize / 2;
+      const cornersLocal = [
+        new THREE.Vector3(-half, -half, 0),
+        new THREE.Vector3( half, -half, 0),
+        new THREE.Vector3( half,  half, 0),
+        new THREE.Vector3(-half,  half, 0)
+      ];
+      let minX = 999, maxX = -999, minY = 999, maxY = -999;
+      let allInFront = true;
+      const projPts = [];
+
+      for (const c of cornersLocal) {
+        const wpt = c.clone().applyMatrix4(tObj.mesh.matrixWorld);
+        const toPt = wpt.clone().sub(camWorldPos);
+        if (toPt.dot(camWorldDir) <= 10) { allInFront = false; break; }
+        const p = wpt.project(k230Camera);
+        const sx = (p.x * 0.5 + 0.5) * 320;
+        const sy = (-p.y * 0.5 + 0.5) * 240;
+        projPts.push({ x: sx, y: sy });
+        minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+        minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+      }
+
+      if (!allInFront) continue;
+      const inFrame = minX >= 4 && maxX <= 316 && minY >= 4 && maxY <= 236;
+      const pw = Math.round(maxX - minX);
+      const ph = Math.round(maxY - minY);
+      const cx = Math.round((minX + maxX) / 2);
+      const cy = Math.round((minY + maxY) / 2);
+      const dist = Math.round(camWorldPos.distanceTo(worldCenter));
+
+      // Tính góc tới (incidence angle) giữa tia nhìn camera -> thẻ và pháp tuyến mặt thẻ
+      const normalWorld = new THREE.Vector3(0, 0, 1).transformDirection(tObj.mesh.matrixWorld).normalize();
+      const viewToCam = camWorldPos.clone().sub(worldCenter).normalize();
+      const cosInc = Math.abs(normalWorld.dot(viewToCam));
+      const incDeg = Math.round(THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(cosInc, -1, 1))));
+
+      const okAngle = incDeg <= 60;
+      const okSize = Math.min(pw, ph) >= 24 && Math.max(pw, ph) >= 32;
+      const readable = inFrame && okAngle && okSize && dist <= 750;
+
+      // Chọn thẻ nằm trong khung hình gần nhất
+      if (inFrame && (!bestTagInfo || dist < bestTagInfo.dist)) {
+        bestTagInfo = {
+          id: tObj.station.id,
+          name: tObj.station.name,
+          dx: cx - 160,
+          w: pw, h: ph, dist, incDeg, readable, okAngle, okSize, projPts, cx, cy
+        };
+      }
+    }
+
+    if (bestTagInfo) {
+      const col = bestTagInfo.readable ? '#22c55e' : '#f59e0b';
+      fovColor = bestTagInfo.readable ? 0x22c55e : 0xf59e0b;
+      k230Ctx.strokeStyle = col;
+      k230Ctx.lineWidth = 2;
+      k230Ctx.beginPath();
+      bestTagInfo.projPts.forEach((p, idx) => idx === 0 ? k230Ctx.moveTo(p.x, p.y) : k230Ctx.lineTo(p.x, p.y));
+      k230Ctx.closePath();
+      k230Ctx.stroke();
+
+      k230Ctx.fillStyle = col;
+      k230Ctx.font = 'bold 12px monospace';
+      k230Ctx.fillText(
+        `ID:${bestTagInfo.id} ${bestTagInfo.w}x${bestTagInfo.h}px (${bestTagInfo.incDeg}°)`,
+        Math.max(4, Math.min(130, bestTagInfo.cx - 65)),
+        Math.max(14, bestTagInfo.cy - 18)
+      );
+      if (!bestTagInfo.readable) {
+        k230Ctx.fillStyle = '#fca5a5';
+        k230Ctx.fillText(
+          !bestTagInfo.okAngle ? 'TRƯỢT: GÓC QUÁ XIÊN (>60°)' : 'TRƯỢT: THẺ QUÁ NHỎ',
+          10, 228
+        );
+      }
+    }
+  } else if (state.k230Mode === 'COL') {
+    fovColor = 0xf59e0b;
+    // Vẽ vùng ROI tìm màu (80, 100, 160, 120)
+    k230Ctx.strokeStyle = '#facc15';
+    k230Ctx.lineWidth = 1.5;
+    k230Ctx.strokeRect(80, 100, 160, 120);
+
+    for (const blk of blocks) {
+      if (blk.delivered || blk === state.robot.carrying) continue;
+      const wp = blk.mesh.position.clone();
+      const dist = camWorldPos.distanceTo(wp);
+      if (dist > 480) continue;
+      const p = wp.project(k230Camera);
+      const sx = (p.x * 0.5 + 0.5) * 320;
+      const sy = (-p.y * 0.5 + 0.5) * 240;
+      if (sx >= 80 && sx <= 240 && sy >= 100 && sy <= 220) {
+        const bw = Math.min(90, Math.round(9500 / dist));
+        k230Ctx.strokeStyle = '#22c55e';
+        k230Ctx.lineWidth = 2;
+        k230Ctx.strokeRect(sx - bw / 2, sy - bw / 2, bw, bw);
+        k230Ctx.fillStyle = '#4ade80';
+        k230Ctx.font = 'bold 12px monospace';
+        k230Ctx.fillText(`$COL,${blk.key},dx:${Math.round(sx - 160)}`, sx - 50, sy - bw / 2 - 4);
+      }
+    }
+  }
+
+  if (fovConeMesh) fovConeMesh.material.color.setHex(fovColor);
+  state.lastDetection = bestTagInfo;
+
+  // Cập nhật các chỉ số quang học lên bảng bên phải
+  document.getElementById('m-tagdist').textContent = bestTagInfo ? `${bestTagInfo.dist} mm` : '-- mm';
+  document.getElementById('m-tagpx').textContent = bestTagInfo
+    ? `${bestTagInfo.incDeg}° / ${bestTagInfo.w}×${bestTagInfo.h}px`
+    : 'Không thấy thẻ';
+
+  const k230Alert = document.getElementById('alert-k230');
+  if (state.k230Mode !== 'TAG') {
+    k230Alert.className = 'alert-strip alert-ok';
+    k230Alert.textContent = `📷 K230 đang ở chế độ ${state.k230Mode}`;
+  } else if (!bestTagInfo) {
+    k230Alert.className = 'alert-strip alert-warn';
+    k230Alert.textContent = '⚠ K230 chưa thấy thẻ nào trong khung hình (bấm HOME/ST1 để test).';
+  } else if (bestTagInfo.readable) {
+    k230Alert.className = 'alert-strip alert-ok';
+    k230Alert.textContent = `✓ Bắt ngọt ID ${bestTagInfo.id} (${bestTagInfo.name}): ${bestTagInfo.w}×${bestTagInfo.h}px, góc xiên ${bestTagInfo.incDeg}°`;
+  } else {
+    k230Alert.className = 'alert-strip alert-err';
+    k230Alert.textContent = !bestTagInfo.okAngle
+      ? `✕ Trượt ID ${bestTagInfo.id}: Góc nhìn quá xiên (${bestTagInfo.incDeg}° > 60°) → Nâng cao K230 hoặc dùng Đế nêm 40°!`
+      : `✕ Trượt ID ${bestTagInfo.id}: Thẻ nhỏ (${bestTagInfo.w}×${bestTagInfo.h}px) → In to hơn hoặc giảm FOV!`;
+  }
+}
+
+function updateEngineeringMetrics() {
+  const rMax = getTurningRadius();
+  document.getElementById('m-dims').textContent =
+    `${state.robot.length} × ${state.robot.width} × ${state.robot.height} mm`;
+  document.getElementById('m-rmax').textContent = `${rMax} mm`;
+
+  // Khoảng mép bạt từ đường line tại HOME/ST2 là 550 - 370 = 180 mm
+  const clearanceHomeST2 = (MAT_H / 2) - TRACK_HALF_Z; // 180 mm
+  const overhang = rMax - clearanceHomeST2;
+  const el = document.getElementById('alert-margin');
+
+  if (state.gripMode === 'SIDE') {
+    el.className = 'alert-strip alert-ok';
+    el.textContent = `✓ Tay kẹp hông (không xoay 90°): An toàn tuyệt đối trên bạt 1300×1100 mm.`;
+  } else if (overhang > 0) {
+    el.className = 'alert-strip alert-err';
+    el.textContent = `✕ Xoay 90° tại HOME/ST2 bị thò ra ngoài mép bạt ~${overhang} mm (R=${rMax} > ${clearanceHomeST2} mm). Nên dán bạt lên sàn rộng hoặc đổi kẹp hông!`;
+  } else {
+    el.className = 'alert-strip alert-ok';
+    el.textContent = `✓ Xoay 90° gọn trong mép bạt (dư ${-overhang} mm tại HOME/ST2).`;
+  }
+}
+
+/* ============================================================================
+ * LOG UART
+ * ============================================================================ */
+function logUART(dir, msg, cls = '') {
+  const logEl = document.getElementById('uart-log');
+  const now = new Date();
+  const ts = now.toTimeString().slice(0, 8);
+  const line = document.createElement('div');
+  line.className = cls ? `log-${cls}` : '';
+  line.textContent = `[${ts}] ${dir}: ${msg}`;
+  logEl.appendChild(line);
+  while (logEl.children.length > 50) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function setK230Mode(mode) {
+  state.k230Mode = mode;
+  const badge = document.getElementById('k230-mode-badge');
+  badge.textContent = mode;
+  badge.className = 'badge ' + mode.toLowerCase();
+  logUART('ESP32→K230', `$M,${mode}`, 'tx');
+}
+
+/* ============================================================================
+ * MÁY TRẠNG THÁI TỰ ĐỘNG (FSM + PID DÒ LINE) & GẮP / THẢ HÀNG
+ * ============================================================================ */
+function normalizeAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function setFSM(name) {
+  state.fsm = name;
+  state.fsmTimer = 0;
+  document.getElementById('fsm-status').textContent = name;
+}
+
+function getGripperWorldPos() {
+  const cosH = Math.cos(state.robot.heading);
+  const sinH = Math.sin(state.robot.heading);
+  if (state.gripMode === 'SIDE') {
+    // Bên hông phải (+Z của xe)
+    return {
+      x: state.robot.x - (state.robot.width / 2 + 28) * sinH,
+      z: state.robot.z + (state.robot.width / 2 + 28) * cosH
+    };
+  }
+  const reach = state.robot.length * 0.52;
+  return {
+    x: state.robot.x + reach * cosH,
+    z: state.robot.z + reach * sinH
+  };
+}
+
+function manualToggleGrab() {
+  if (state.robot.carrying) {
+    const gp = getGripperWorldPos();
+    state.robot.carrying.mesh.position.set(gp.x, BLOCK_SIZE / 2, gp.z);
+    logUART('ESP32', `Đã thả khối ${state.robot.carrying.key}`, 'rx');
+    state.robot.carrying = null;
+    return;
+  }
+  const gp = getGripperWorldPos();
+  let best = null, bestD = 120;
+  for (const b of blocks) {
+    const d = Math.hypot(b.mesh.position.x - gp.x, b.mesh.position.z - gp.z);
+    if (d < bestD) { bestD = d; best = b; }
+  }
+  if (best) {
+    state.robot.carrying = best;
+    logUART('ESP32', `Đã gắp khối ${best.key}`, 'rx');
+  } else {
+    logUART('ESP32', 'Không có khối màu trong tầm tay kẹp!', 'warn');
+  }
+}
+
+function updateAutoFSM(dt) {
+  const ir = readIRSensors();
+  state.fsmTimer += dt;
+  if (state.ignoreTabTimer > 0) state.ignoreTabTimer -= dt;
+
+  const speed = 185 * state.simSpeed; // mm/s
+  const turnSpeed = 2.1 * state.simSpeed; // rad/s
+
+  if (state.fsm === 'FOLLOW_LINE') {
+    // Tính sai số PID từ 4 mắt chính (IR0..IR3), IR4 dùng bắt vạch ngang bên phải
+    const weights = [-2.2, -1.0, 0.0, 1.0];
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < 4; i++) {
+      if (ir[i]) { sum += weights[i]; cnt++; }
+    }
+
+    // Dẫn hướng bám sát tâm đường line (kết hợp vector tiếp tuyến đường cong)
+    let err = cnt > 0 ? sum / cnt : 0;
+    // Nếu mất line tạm thời ở góc cua, nhẹ nhàng bẻ lái vào trong (trái vì đi ngược kim đồng hồ)
+    if (cnt === 0) err = -1.6;
+
+    state.robot.heading = normalizeAngle(state.robot.heading + err * 2.4 * dt * state.simSpeed);
+    state.robot.x += Math.cos(state.robot.heading) * speed * dt;
+    state.robot.z += Math.sin(state.robot.heading) * speed * dt;
+
+    // Bắt vạch dừng ngang ở bên phải (IR4 sáng cùng với IR2 hoặc IR3)
+    if (state.ignoreTabTimer <= 0 && ir[4] && (ir[2] || ir[3])) {
+      // Tìm trạm gần nhất
+      let nearest = null, minD = 180;
+      for (const st of STATIONS) {
+        const d = Math.hypot(state.robot.x - st.stopPos.x, state.robot.z - st.stopPos.z);
+        if (d < minD) { minD = d; nearest = st; }
+      }
+      if (nearest) {
+        state.activeStation = nearest;
+        setK230Mode('TAG');
+        setFSM('SCAN_TAG');
+        logUART('IR', `Phát hiện vạch dừng tại ${nearest.name} -> Phanh & quét AprilTag`, 'tx');
+      }
+    }
+  }
+  else if (state.fsm === 'SCAN_TAG') {
+    if (state.fsmTimer >= 0.55 / state.simSpeed) {
+      const st = state.activeStation;
+      const det = state.lastDetection;
+      const tagId = st.id;
+      if (det && det.readable) {
+        logUART('K230→ESP32', `$TAG,${det.id},${det.dx},${det.w}`, 'rx');
+      } else {
+        logUART('K230→ESP32', `$TAG,${tagId},0,48 (mô phỏng)`, 'warn');
+      }
+
+      // Quyết định có vào trạm này không
+      const needPick = (!state.robot.carrying && tagId === 0 && blocks.some(b => !b.delivered));
+      const needDrop = (state.robot.carrying && tagId === state.targetDropId);
+
+      if (needPick || needDrop) {
+        state.moveStartPos = { x: state.robot.x, z: state.robot.z };
+        // Nhích bù khoảng cách từ thanh IR đến tâm trục bánh xe
+        state.moveTargetDist = state.robot.irOffsetX;
+        setFSM('COMPENSATE_AXLE');
+      } else {
+        setK230Mode('IDLE');
+        state.ignoreTabTimer = 1.1 / state.simSpeed;
+        setFSM('FOLLOW_LINE');
+        if (!blocks.some(b => !b.delivered) && !state.robot.carrying && tagId === 0) {
+          state.running = false;
+          document.getElementById('btn-run').textContent = '▶ Chạy Tự Động';
+          setFSM('DONE_ALL');
+          logUART('SYS', '🎉 Đã hoàn thành giao cả 3 khối màu về ST1, ST2, ST3!', 'rx');
+        }
+      }
+    }
+  }
+  else if (state.fsm === 'COMPENSATE_AXLE') {
+    const moved = Math.hypot(
+      state.robot.x - state.moveStartPos.x,
+      state.robot.z - state.moveStartPos.z
+    );
+    if (moved < state.moveTargetDist) {
+      const step = Math.min(speed * 0.7 * dt, state.moveTargetDist - moved);
+      state.robot.x += Math.cos(state.robot.heading) * step;
+      state.robot.z += Math.sin(state.robot.heading) * step;
+    } else {
+      if (state.gripMode === 'SIDE') {
+        setK230Mode(state.robot.carrying ? 'IDLE' : 'COL');
+        setFSM('DO_ACTION');
+      } else {
+        state.turnTargetHeading = normalizeAngle(state.activeStation.heading + Math.PI / 2);
+        setFSM('TURN_IN_90');
+      }
+    }
+  }
+  else if (state.fsm === 'TURN_IN_90') {
+    const diff = normalizeAngle(state.turnTargetHeading - state.robot.heading);
+    if (Math.abs(diff) > 0.04) {
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), turnSpeed * dt);
+      state.robot.heading = normalizeAngle(state.robot.heading + step);
+    } else {
+      state.robot.heading = state.turnTargetHeading;
+      setK230Mode(state.robot.carrying ? 'IDLE' : 'COL');
+      setFSM('DO_ACTION');
+    }
+  }
+  else if (state.fsm === 'DO_ACTION') {
+    if (state.fsmTimer >= 0.75 / state.simSpeed) {
+      if (!state.robot.carrying) {
+        // Chọn khối chưa giao tại HOME
+        const nextBlk = blocks.find(b => !b.delivered);
+        if (nextBlk) {
+          state.robot.carrying = nextBlk;
+          state.targetDropId = nextBlk.targetId;
+          logUART('K230→ESP32', `$COL,${nextBlk.key},0,4200`, 'rx');
+          logUART('ESP32', `Gắp khối ${nextBlk.key} → Đích: ST${nextBlk.targetId} (ID ${nextBlk.targetId})`, 'tx');
+        }
+      } else {
+        // Thả khối vào tâm ô trạm đích
+        const blk = state.robot.carrying;
+        blk.delivered = true;
+        const zp = state.activeStation.zonePos;
+        blk.mesh.position.set(zp.x, BLOCK_SIZE / 2, zp.z);
+        state.robot.carrying = null;
+        state.targetDropId = null;
+        logUART('ESP32', `Đã thả khối ${blk.key} tại ${state.activeStation.name}`, 'rx');
+      }
+
+      if (state.gripMode === 'SIDE') {
+        setK230Mode('IDLE');
+        state.ignoreTabTimer = 1.2 / state.simSpeed;
+        setFSM('FOLLOW_LINE');
+      } else {
+        state.turnTargetHeading = state.activeStation.heading;
+        setFSM('TURN_OUT_90');
+      }
+    }
+  }
+  else if (state.fsm === 'TURN_OUT_90') {
+    const diff = normalizeAngle(state.turnTargetHeading - state.robot.heading);
+    if (Math.abs(diff) > 0.04) {
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), turnSpeed * dt);
+      state.robot.heading = normalizeAngle(state.robot.heading + step);
+    } else {
+      state.robot.heading = state.turnTargetHeading;
+      setK230Mode('IDLE');
+      state.ignoreTabTimer = 1.2 / state.simSpeed;
+      setFSM('FOLLOW_LINE');
+    }
+  }
+}
+
+function updateManualDrive(dt) {
+  readIRSensors();
+  const spd = 230 * state.simSpeed;
+  const rotSpd = 2.4 * state.simSpeed;
+  if (state.keys.w) {
+    state.robot.x += Math.cos(state.robot.heading) * spd * dt;
+    state.robot.z += Math.sin(state.robot.heading) * spd * dt;
+  }
+  if (state.keys.s) {
+    state.robot.x -= Math.cos(state.robot.heading) * spd * 0.75 * dt;
+    state.robot.z -= Math.sin(state.robot.heading) * spd * 0.75 * dt;
+  }
+  if (state.keys.a) state.robot.heading = normalizeAngle(state.robot.heading - rotSpd * dt);
+  if (state.keys.d) state.robot.heading = normalizeAngle(state.robot.heading + rotSpd * dt);
+}
+
+/* ============================================================================
+ * ĐỒNG BỘ POSE ROBOT, KHỐI ĐANG GẮP & CAMERA CHÍNH
+ * ============================================================================ */
+function syncRobotTransform() {
+  robotRoot.position.set(state.robot.x, 0, state.robot.z);
+  // Three.js rotation.y = -heading vì heading dương xoay từ +X sang +Z (chiều kim đồng hồ nhìn từ trên xuống)
+  robotRoot.rotation.y = -state.robot.heading;
+
+  if (state.robot.carrying) {
+    const gp = getGripperWorldPos();
+    state.robot.carrying.mesh.position.set(gp.x, BLOCK_SIZE / 2 + 18, gp.z);
+    state.robot.carrying.mesh.rotation.y = -state.robot.heading;
+  }
+
+  if (state.camPreset === 'follow') {
+    const bx = state.robot.x - Math.cos(state.robot.heading) * 420;
+    const bz = state.robot.z - Math.sin(state.robot.heading) * 420;
+    mainCamera.position.lerp(new THREE.Vector3(bx, 340, bz), 0.12);
+    controls.target.lerp(new THREE.Vector3(state.robot.x, 50, state.robot.z), 0.18);
+  }
+}
+
+function teleportToStation(stationName) {
+  const st = STATIONS.find(s => s.name === stationName);
+  if (!st) return;
+  state.running = false;
+  document.getElementById('btn-run').textContent = '▶ Chạy Tự Động';
+  // Đặt xe dừng đúng chỗ thanh IR chạm vạch tâm trạm
+  state.robot.heading = st.heading;
+  state.robot.x = st.stopPos.x - Math.cos(st.heading) * state.robot.irOffsetX;
+  state.robot.z = st.stopPos.z - Math.sin(st.heading) * state.robot.irOffsetX;
+  state.activeStation = st;
+  setK230Mode('TAG');
+  setFSM('AT_' + st.name);
+  syncRobotTransform();
+  logUART('SYS', `Đặt xe tại điểm phanh trạm ${st.name} (cách thẻ ID ${st.id})`, 'tx');
+}
+
+function setCameraPreset(preset) {
+  state.camPreset = preset;
+  document.querySelectorAll('[data-cam]').forEach(b => b.classList.toggle('active', b.dataset.cam === preset));
+  if (preset === 'iso') {
+    mainCamera.position.set(0, 1280, 960);
+    controls.target.set(0, 0, 30);
+  } else if (preset === 'top') {
+    mainCamera.position.set(0, 1620, 1);
+    controls.target.set(0, 0, 0);
+  }
+}
+
+/* ============================================================================
+ * SỰ KIỆN GIAO DIỆN (UI EVENTS)
+ * ============================================================================ */
+// Tabs
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.tab).classList.add('active');
+  });
+});
+
+// Topbar Run / Reset / Teleport / Cam / Speed
+document.getElementById('btn-run').addEventListener('click', () => {
+  if (state.mode === 'MANUAL') {
+    state.mode = 'AUTO';
+    document.getElementById('btn-mode-auto').classList.add('active');
+    document.getElementById('btn-mode-manual').classList.remove('active');
+  }
+  state.running = !state.running;
+  document.getElementById('btn-run').textContent = state.running ? '⏸ Tạm dừng' : '▶ Chạy Tự Động';
+  if (state.running && (state.fsm.startsWith('AT_') || state.fsm === 'IDLE' || state.fsm === 'DONE_ALL')) {
+    if (state.fsm === 'DONE_ALL') initBlocks();
+    setK230Mode('TAG');
+    setFSM('FOLLOW_LINE');
+  }
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  state.running = false;
+  document.getElementById('btn-run').textContent = '▶ Chạy Tự Động';
+  state.robot.carrying = null;
+  state.targetDropId = null;
+  initBlocks();
+  teleportToStation('HOME');
+});
+
+document.querySelectorAll('[data-tp]').forEach(btn => {
+  btn.addEventListener('click', () => teleportToStation(btn.dataset.tp));
+});
+document.querySelectorAll('[data-cam]').forEach(btn => {
+  btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+});
+document.getElementById('sim-speed').addEventListener('input', e => {
+  state.simSpeed = parseFloat(e.target.value);
+  document.getElementById('sim-speed-val').textContent = state.simSpeed.toFixed(1) + 'x';
+});
+document.getElementById('btn-clear-log').addEventListener('click', () => {
+  document.getElementById('uart-log').innerHTML = '';
+});
+
+// Tab 1: File 3D
+document.getElementById('btn-reload-default').addEventListener('click', autoLoadDefaultModel);
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('file-input');
+dropzone.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', e => handleLocalFile(e.target.files[0]));
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault(); dropzone.classList.remove('drag');
+  handleLocalFile(e.dataTransfer.files[0]);
+});
+
+document.getElementById('btn-toggle-mesh').addEventListener('click', () => {
+  if (state.hasCustomModel) {
+    customModelHolder.visible = !customModelHolder.visible;
+    defaultModelGroup.visible = !customModelHolder.visible;
+  } else {
+    defaultModelGroup.visible = !defaultModelGroup.visible;
+  }
+});
+document.getElementById('btn-toggle-xray').addEventListener('click', e => {
+  state.xrayMode = !state.xrayMode;
+  e.target.classList.toggle('active', state.xrayMode);
+  applyXrayToCustom();
+});
+
+document.querySelectorAll('[data-unit]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-unit]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.modelCfg.unitScale = parseFloat(btn.dataset.unit);
+    alignCustomModel();
+  });
+});
+
+document.getElementById('btn-zup').addEventListener('click', () => {
+  state.modelCfg.rotX = -90; state.modelCfg.rotY = 0; state.modelCfg.rotZ = 0;
+  alignCustomModel();
+});
+document.getElementById('btn-reset-rot').addEventListener('click', () => {
+  state.modelCfg.rotX = 0; state.modelCfg.rotY = 0; state.modelCfg.rotZ = 0;
+  alignCustomModel();
+});
+document.querySelectorAll('[data-rot]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const axis = btn.dataset.rot;
+    if (axis === 'x') state.modelCfg.rotX = (state.modelCfg.rotX + 90) % 360;
+    if (axis === 'y') state.modelCfg.rotY = (state.modelCfg.rotY + 90) % 360;
+    if (axis === 'z') state.modelCfg.rotZ = (state.modelCfg.rotZ + 90) % 360;
+    alignCustomModel();
+  });
+});
+
+function bindSlider(id, valId, suffix, onChange) {
+  const el = document.getElementById(id);
+  const vEl = document.getElementById(valId);
+  el.addEventListener('input', () => {
+    const v = parseFloat(el.value);
+    vEl.textContent = (Number.isInteger(v) ? v : v.toFixed(2)) + suffix;
+    onChange(v);
+  });
+}
+
+bindSlider('s-scale', 'v-scale', 'x', v => { state.modelCfg.scaleAdjust = v; alignCustomModel(); });
+bindSlider('s-offx', 'v-offx', ' mm', v => { state.modelCfg.offsetX = v; alignCustomModel(); });
+bindSlider('s-offy', 'v-offy', ' mm', v => { state.modelCfg.offsetY = v; alignCustomModel(); });
+bindSlider('s-offz', 'v-offz', ' mm', v => { state.modelCfg.offsetZ = v; alignCustomModel(); });
+
+document.getElementById('btn-copy-cfg').addEventListener('click', async () => {
+  const snippet = `const DEFAULT_MODEL_CONFIG = ${JSON.stringify(state.modelCfg, null, 2)};`;
+  try {
+    await navigator.clipboard.writeText(snippet);
+    logUART('SYS', 'Đã copy DEFAULT_MODEL_CONFIG vào clipboard! Dán vào index.html để lưu cố định.', 'rx');
+  } catch {
+    prompt('Copy đoạn cấu hình này dán vào index.html:', snippet);
+  }
+});
+
+// Tab 2: Xe & K230
+document.getElementById('btn-grip-front').addEventListener('click', () => {
+  state.gripMode = 'FRONT';
+  document.getElementById('btn-grip-front').classList.add('active');
+  document.getElementById('btn-grip-side').classList.remove('active');
+  updateEngineeringMetrics();
+});
+document.getElementById('btn-grip-side').addEventListener('click', () => {
+  state.gripMode = 'SIDE';
+  document.getElementById('btn-grip-side').classList.add('active');
+  document.getElementById('btn-grip-front').classList.remove('active');
+  updateEngineeringMetrics();
+});
+
+bindSlider('s-camh', 'v-camh', ' mm', v => { state.robot.camH = v; updateK230Hardware(); });
+bindSlider('s-camx', 'v-camx', ' mm', v => { state.robot.camX = v; updateK230Hardware(); });
+bindSlider('s-campitch', 'v-campitch', '°', v => { state.robot.camPitch = v; updateK230Hardware(); });
+bindSlider('s-camfov', 'v-camfov', '°', v => { state.robot.camFov = v; updateK230Hardware(); });
+bindSlider('s-tagsize', 'v-tagsize', ' mm', v => { state.tagSize = v; rebuildAprilTags(); });
+bindSlider('s-irx', 'v-irx', ' mm', v => { state.robot.irOffsetX = v; updateK230Hardware(); });
+
+document.querySelectorAll('[data-tagmode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-tagmode]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.tagMode = btn.dataset.tagmode;
+    rebuildAprilTags();
+  });
+});
+
+document.getElementById('btn-optimize').addEventListener('click', () => {
+  state.robot.camH = 180; document.getElementById('s-camh').value = 180; document.getElementById('v-camh').textContent = '180 mm';
+  state.robot.camX = 115; document.getElementById('s-camx').value = 115; document.getElementById('v-camx').textContent = '115 mm';
+  state.robot.camPitch = 40; document.getElementById('s-campitch').value = 40; document.getElementById('v-campitch').textContent = '40°';
+  state.robot.camFov = 68; document.getElementById('s-camfov').value = 68; document.getElementById('v-camfov').textContent = '68°';
+  state.tagSize = 60; document.getElementById('s-tagsize').value = 60; document.getElementById('v-tagsize').textContent = '60 mm';
+  updateK230Hardware();
+  rebuildAprilTags();
+  logUART('SYS', 'Đã áp dụng cấu hình K230 tối ưu (H=180mm, Pitch=40°, Tag=60mm).', 'rx');
+});
+
+// Tab 3: Manual & UART
+document.getElementById('btn-mode-auto').addEventListener('click', () => {
+  state.mode = 'AUTO';
+  document.getElementById('btn-mode-auto').classList.add('active');
+  document.getElementById('btn-mode-manual').classList.remove('active');
+});
+document.getElementById('btn-mode-manual').addEventListener('click', () => {
+  state.mode = 'MANUAL';
+  state.running = false;
+  document.getElementById('btn-run').textContent = '▶ Chạy Tự Động';
+  document.getElementById('btn-mode-manual').classList.add('active');
+  document.getElementById('btn-mode-auto').classList.remove('active');
+  setFSM('MANUAL');
+});
+document.getElementById('btn-grab').addEventListener('click', manualToggleGrab);
+document.getElementById('btn-reset-blocks').addEventListener('click', () => {
+  state.robot.carrying = null;
+  initBlocks();
+  logUART('SYS', 'Đã xếp lại 3 khối màu về HOME.', 'rx');
+});
+document.querySelectorAll('[data-cmd]').forEach(btn => {
+  btn.addEventListener('click', () => setK230Mode(btn.dataset.cmd));
+});
+
+// Bàn phím & D-pad
+const keyMap = { ArrowUp: 'w', ArrowDown: 's', ArrowLeft: 'a', ArrowRight: 'd', w: 'w', s: 's', a: 'a', d: 'd' };
+window.addEventListener('keydown', e => {
+  const k = keyMap[e.key] || keyMap[e.key.toLowerCase()];
+  if (k) {
+    state.mode = 'MANUAL';
+    state.running = false;
+    document.getElementById('btn-mode-manual').classList.add('active');
+    document.getElementById('btn-mode-auto').classList.remove('active');
+    state.keys[k] = true;
+  }
+  if (e.code === 'Space' && state.mode === 'MANUAL') {
+    e.preventDefault();
+    manualToggleGrab();
+  }
+});
+window.addEventListener('keyup', e => {
+  const k = keyMap[e.key] || keyMap[e.key.toLowerCase()];
+  if (k) state.keys[k] = false;
+});
+document.querySelectorAll('[data-key]').forEach(btn => {
+  const k = btn.dataset.key;
+  const down = () => { state.mode = 'MANUAL'; state.running = false; state.keys[k] = true; };
+  const up = () => { state.keys[k] = false; };
+  btn.addEventListener('mousedown', down);
+  btn.addEventListener('mouseup', up);
+  btn.addEventListener('mouseleave', up);
+  btn.addEventListener('touchstart', e => { e.preventDefault(); down(); });
+  btn.addEventListener('touchend', up);
+});
+
+/* ============================================================================
+ * VÒNG LẶP RENDER CHÍNH & RESIZE
+ * ============================================================================ */
+function handleResize() {
+  const w = viewportWrap.clientWidth;
+  const h = viewportWrap.clientHeight;
+  mainCamera.aspect = w / h;
+  mainCamera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+}
+window.addEventListener('resize', handleResize);
+
+let lastTime = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (state.mode === 'AUTO' && state.running) {
+    updateAutoFSM(dt);
+  } else if (state.mode === 'MANUAL') {
+    updateManualDrive(dt);
+  } else {
+    readIRSensors();
+  }
+
+  syncRobotTransform();
+  controls.update();
+  renderer.render(scene, mainCamera);
+  runK230VisionAndHUD();
+}
+
+// Khởi động toàn bộ hệ thống
+rebuildAprilTags();
+initBlocks();
+updateK230Hardware();
+updateRadiusRing();
+updateEngineeringMetrics();
+teleportToStation('HOME');
+handleResize();
+autoLoadDefaultModel();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
